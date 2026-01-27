@@ -1,5 +1,8 @@
 name: "Assigned Issue PR Enforcer"
 description: "Closes PRs without assigned issue references"
+branding:
+  icon: "check-circle"
+  color: "blue"
 inputs:
   token:
     description: "GitHub token"
