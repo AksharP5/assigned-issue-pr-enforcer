@@ -3,8 +3,7 @@ description: "Closes PRs without assigned issue references"
 inputs:
   token:
     description: "GitHub token"
-    required: false
-    default: "${{ github.token }}"
+    required: true
   require_issue_reference:
     description: "Require at least one closing issue reference"
     required: false

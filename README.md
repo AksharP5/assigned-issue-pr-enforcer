@@ -30,7 +30,7 @@ jobs:
 That is the only file consumers need. Tag releases (for example `v1`) so the workflow can reference a stable version.
 
 ## Inputs
-- `token`: GitHub token used for API calls. Default: `${{ github.token }}`
+- `token`: GitHub token used for API calls. Required.
 - `require_issue_reference`: Require at least one closing issue reference. Default: `true`
 - `closing_keywords`: Comma-separated list of closing keywords. Default: `close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved`
 - `bypass_label`: Label that bypasses enforcement. Default: empty
@@ -39,6 +39,14 @@ That is the only file consumers need. Tag releases (for example `v1`) so the wor
 - Extracts issue references from the PR body using closing keywords only (same-repo `#123`).
 - Requires the PR author to be assigned to at least one referenced issue.
 - If enforcement fails, the Action comments and closes the PR.
+
+## Notes
+- `pull_request` tokens are read-only on forked PRs, so commenting/closing will fail. Use `pull_request_target` if you need enforcement on forks.
+
+## Development
+- Run `bun install`.
+- Run `bun run build` to regenerate `dist/`.
+- Do not edit `dist/` directly.
 
 ## This repository
 This repo includes `.github/workflows/assigned-issue-enforcer.yml` that runs the Action locally using `uses: ./`.
