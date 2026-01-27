@@ -209,10 +209,7 @@ async function run(): Promise<void> {
       .catch((error: unknown) => {
         const message =
           error instanceof Error ? error.message : "Unknown error";
-        core.warning(
-          `Failed to fetch issue #${issueNumber}: ${message}. Skipping.`,
-        );
-        return false;
+        throw new Error(`Failed to fetch issue #${issueNumber}: ${message}`);
       });
 
     if (isAssigned) {
