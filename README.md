@@ -24,6 +24,7 @@ jobs:
           token: ${{ github.token }}
           require_issue_reference: true
           closing_keywords: "close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved"
+          bypass_label: "maintainer-override"
 ```
 
 ## Inputs
