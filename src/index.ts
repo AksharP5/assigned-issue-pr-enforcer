@@ -273,9 +273,8 @@ async function run(): Promise<void> {
     }
   }
 
-  const issueList = issueNumbers.map((issueNumber) => `#${issueNumber}`).join(", ");
   const failureMessage =
-    `You must be assigned to at least one referenced issue (${issueList}). ` +
+    "You must be assigned to at least one referenced issue. " +
     "Ask a maintainer to assign you, then open a new PR.";
 
   await closeWithComment(octokit, owner, repo, prNumber, failureMessage);
