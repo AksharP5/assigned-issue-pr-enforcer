@@ -26810,16 +26810,23 @@ async function runPullRequest(octokit, pullRequest, owner, repo, closingKeywords
     const state = pullRequest.state;
     let closedByLogin = getClosedByLogin(pullRequest);
     const isClosed = state === "closed";
+    const bypassed = hasBypassLabel(labels, bypassLabel);
     if (!authorLogin) {
         core.setFailed("Unable to determine pull request author.");
         return;
     }
-    if (hasBypassLabel(labels, bypassLabel)) {
-        core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
-        return;
-    }
     const result = await evaluatePullRequest(octokit, owner, repo, authorLogin, body, closingKeywords, requireIssueReference);
     if (isClosed) {
+        if (bypassed && currentReason) {
+            if (!closedByLogin) {
+                closedByLogin = await getClosedByLoginFromIssue(octokit, owner, repo, prNumber);
+            }
+            if (isBotLogin(closedByLogin)) {
+                await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, null);
+                await reopenPullRequest(octokit, owner, repo, prNumber);
+            }
+            return;
+        }
         if (!currentReason) {
             return;
         }
@@ -26846,6 +26853,10 @@ async function runPullRequest(octokit, pullRequest, owner, repo, closingKeywords
             ? getMissingIssueMessage()
             : getNotAssignedMessage(result.issueNumbers);
         await addComment(octokit, owner, repo, prNumber, message);
+        return;
+    }
+    if (bypassed) {
+        core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
         return;
     }
     if (result.passed) {
