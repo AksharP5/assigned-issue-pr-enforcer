@@ -1,0 +1,20 @@
+name: Recheck PRs on issue assignment
+on:
+  issues:
+    types: [assigned, unassigned]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recheck assigned issue enforcement
+        uses: AksharP5/assigned-issue-pr-enforcer@v1
+        with:
+          token: ${{ github.token }}
+          require_issue_reference: true
+          closing_keywords: "close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved"
+          bypass_label: "maintainer-override"
