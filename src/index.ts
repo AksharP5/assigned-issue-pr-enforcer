@@ -282,16 +282,16 @@ function isBotLogin(login: string | null): boolean {
   return login.toLowerCase().endsWith(botLoginSuffix);
 }
 
-async function getClosedByLoginFromPullRequest(
+async function getClosedByLoginFromIssue(
   octokit: ReturnType<typeof github.getOctokit>,
   owner: string,
   repo: string,
   prNumber: number,
 ): Promise<string | null> {
-  const response = await octokit.rest.pulls.get({
+  const response = await octokit.rest.issues.get({
     owner,
     repo,
-    pull_number: prNumber,
+    issue_number: prNumber,
   });
 
   return getClosedByLogin(response.data);
@@ -548,7 +548,7 @@ async function runPullRequest(
     }
 
     if (!closedByLogin) {
-      closedByLogin = await getClosedByLoginFromPullRequest(
+      closedByLogin = await getClosedByLoginFromIssue(
         octokit,
         owner,
         repo,
@@ -689,7 +689,16 @@ async function runIssueAssignment(
       continue;
     }
 
-    const closedByLogin = getClosedByLogin(pullResponse);
+    let closedByLogin = getClosedByLogin(pullResponse);
+
+    if (!closedByLogin) {
+      closedByLogin = await getClosedByLoginFromIssue(
+        octokit,
+        owner,
+        repo,
+        prNumber,
+      );
+    }
 
     if (!isBotLogin(closedByLogin)) {
       continue;

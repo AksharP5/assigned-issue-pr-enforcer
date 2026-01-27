@@ -26655,11 +26655,11 @@ function isBotLogin(login) {
     }
     return login.toLowerCase().endsWith(botLoginSuffix);
 }
-async function getClosedByLoginFromPullRequest(octokit, owner, repo, prNumber) {
-    const response = await octokit.rest.pulls.get({
+async function getClosedByLoginFromIssue(octokit, owner, repo, prNumber) {
+    const response = await octokit.rest.issues.get({
         owner,
         repo,
-        pull_number: prNumber,
+        issue_number: prNumber,
     });
     return getClosedByLogin(response.data);
 }
@@ -26824,7 +26824,7 @@ async function runPullRequest(octokit, pullRequest, owner, repo, closingKeywords
             return;
         }
         if (!closedByLogin) {
-            closedByLogin = await getClosedByLoginFromPullRequest(octokit, owner, repo, prNumber);
+            closedByLogin = await getClosedByLoginFromIssue(octokit, owner, repo, prNumber);
         }
         if (!isBotLogin(closedByLogin)) {
             return;
@@ -26910,7 +26910,10 @@ async function runIssueAssignment(octokit, issue, owner, repo, closingKeywords) 
         if (reason !== "not-assigned") {
             continue;
         }
-        const closedByLogin = getClosedByLogin(pullResponse);
+        let closedByLogin = getClosedByLogin(pullResponse);
+        if (!closedByLogin) {
+            closedByLogin = await getClosedByLoginFromIssue(octokit, owner, repo, prNumber);
+        }
         if (!isBotLogin(closedByLogin)) {
             continue;
         }
