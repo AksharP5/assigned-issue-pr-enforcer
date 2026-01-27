@@ -26467,6 +26467,14 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
+const enforcementLabels = {
+    missingIssue: "enforced:missing-issue",
+    notAssigned: "enforced:not-assigned",
+};
+const enforcementLabelNames = new Set([
+    enforcementLabels.missingIssue.toLowerCase(),
+    enforcementLabels.notAssigned.toLowerCase(),
+]);
 function parseBoolean(value, defaultValue) {
     const normalized = value.trim().toLowerCase();
     if (normalized === "true") {
@@ -26523,6 +26531,76 @@ function extractIssueNumbers(body, keywords) {
     }
     return Array.from(issueNumbers);
 }
+function getEnforcementReason(labels) {
+    for (const label of labels) {
+        const name = label.name?.toLowerCase();
+        if (!name) {
+            continue;
+        }
+        if (name === enforcementLabels.missingIssue) {
+            return "missing-issue";
+        }
+        if (name === enforcementLabels.notAssigned) {
+            return "not-assigned";
+        }
+    }
+    return null;
+}
+function getLabelNames(labels) {
+    const names = [];
+    const seen = new Set();
+    for (const label of labels) {
+        const name = label.name;
+        if (!name) {
+            continue;
+        }
+        const normalized = name.toLowerCase();
+        if (seen.has(normalized)) {
+            continue;
+        }
+        seen.add(normalized);
+        names.push(name);
+    }
+    return names;
+}
+function buildUpdatedLabels(labels, reason) {
+    const existingLabels = getLabelNames(labels);
+    const updatedLabels = [];
+    for (const labelName of existingLabels) {
+        if (enforcementLabelNames.has(labelName.toLowerCase())) {
+            continue;
+        }
+        updatedLabels.push(labelName);
+    }
+    if (reason === "missing-issue") {
+        updatedLabels.push(enforcementLabels.missingIssue);
+    }
+    if (reason === "not-assigned") {
+        updatedLabels.push(enforcementLabels.notAssigned);
+    }
+    return updatedLabels;
+}
+async function updateEnforcementLabels(octokit, owner, repo, prNumber, labels, reason) {
+    const existingLabels = getLabelNames(labels);
+    const updatedLabels = buildUpdatedLabels(labels, reason);
+    const existingNormalized = existingLabels
+        .map((labelName) => labelName.toLowerCase())
+        .sort()
+        .join(",");
+    const updatedNormalized = updatedLabels
+        .map((labelName) => labelName.toLowerCase())
+        .sort()
+        .join(",");
+    if (existingNormalized === updatedNormalized) {
+        return;
+    }
+    await octokit.rest.issues.setLabels({
+        owner,
+        repo,
+        issue_number: prNumber,
+        labels: updatedLabels,
+    });
+}
 function hasBypassLabel(labels, bypassLabel) {
     const normalizedBypass = bypassLabel.trim().toLowerCase();
     if (normalizedBypass.length === 0) {
@@ -26538,6 +26616,30 @@ function hasBypassLabel(labels, bypassLabel) {
         }
     }
     return false;
+}
+function hasAssignee(assignees, login) {
+    const normalizedLogin = login.toLowerCase();
+    for (const assignee of assignees) {
+        const assigneeLogin = assignee.login;
+        if (!assigneeLogin) {
+            continue;
+        }
+        if (assigneeLogin.toLowerCase() === normalizedLogin) {
+            return true;
+        }
+    }
+    return false;
+}
+function getClosedByLogin(value) {
+    if (!value || typeof value !== "object") {
+        return null;
+    }
+    const closedBy = value.closed_by;
+    const login = closedBy?.login;
+    if (typeof login !== "string") {
+        return null;
+    }
+    return login;
 }
 async function ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreate) {
     const labelName = bypassLabel.trim();
@@ -26569,13 +26671,55 @@ async function ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreate) 
         core.warning(`Failed to ensure bypass label "${labelName}": ${message}.`);
     });
 }
-async function closeWithComment(octokit, owner, repo, prNumber, message) {
+async function ensureEnforcementLabels(octokit, owner, repo, autoCreate) {
+    if (!autoCreate) {
+        return;
+    }
+    const definitions = [
+        {
+            name: enforcementLabels.missingIssue,
+            color: "f2c744",
+            description: "Closed by enforcement: missing issue reference",
+        },
+        {
+            name: enforcementLabels.notAssigned,
+            color: "f28b82",
+            description: "Closed by enforcement: author not assigned",
+        },
+    ];
+    for (const definition of definitions) {
+        await octokit.rest.issues
+            .createLabel({
+            owner,
+            repo,
+            name: definition.name,
+            color: definition.color,
+            description: definition.description,
+        })
+            .then(() => {
+            core.info(`Created enforcement label "${definition.name}".`);
+        })
+            .catch((error) => {
+            const status = typeof error.status === "number"
+                ? error.status
+                : undefined;
+            if (status === 422) {
+                return;
+            }
+            const message = error instanceof Error ? error.message : "Unknown error";
+            core.warning(`Failed to ensure enforcement label "${definition.name}": ${message}.`);
+        });
+    }
+}
+async function addComment(octokit, owner, repo, prNumber, message) {
     await octokit.rest.issues.createComment({
         owner,
         repo,
         issue_number: prNumber,
         body: message,
     });
+}
+async function closePullRequest(octokit, owner, repo, prNumber) {
     await octokit.rest.pulls.update({
         owner,
         repo,
@@ -26583,45 +26727,36 @@ async function closeWithComment(octokit, owner, repo, prNumber, message) {
         state: "closed",
     });
 }
-async function run() {
-    const token = core.getInput("token", { required: true });
-    const requireIssueReference = parseBoolean(core.getInput("require_issue_reference"), true);
-    const closingKeywords = parseKeywords(core.getInput("closing_keywords"));
-    const bypassLabel = core.getInput("bypass_label");
-    const autoCreateBypassLabel = parseBoolean(core.getInput("auto_create_bypass_label"), true);
-    const context = github.context;
-    const pullRequest = context.payload.pull_request;
-    if (!pullRequest) {
-        core.setFailed("This action only runs on pull_request events.");
-        return;
+async function reopenPullRequest(octokit, owner, repo, prNumber) {
+    await octokit.rest.pulls.update({
+        owner,
+        repo,
+        pull_number: prNumber,
+        state: "open",
+    });
+}
+async function getAuthenticatedLogin(octokit) {
+    const response = await octokit.rest.users.getAuthenticated();
+    if (!response.data.login) {
+        throw new Error("Unable to determine authenticated user.");
     }
-    const prNumber = pullRequest.number;
-    const authorLogin = pullRequest.user?.login;
-    const owner = context.repo.owner;
-    const repo = context.repo.repo;
-    const labels = Array.isArray(pullRequest.labels)
-        ? pullRequest.labels
-        : [];
-    const octokit = github.getOctokit(token);
-    if (!authorLogin) {
-        core.setFailed("Unable to determine pull request author.");
-        return;
-    }
-    await ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreateBypassLabel);
-    if (hasBypassLabel(labels, bypassLabel)) {
-        core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
-        return;
-    }
-    const body = pullRequest.body ?? "";
+    return response.data.login;
+}
+function getMissingIssueMessage() {
+    return "Link an issue using a closing keyword like Fixes, Closes, or Resolves.";
+}
+function getNotAssignedMessage(issueNumbers) {
+    const issueList = issueNumbers.map((issueNumber) => `#${issueNumber}`).join(", ");
+    return (`You must be assigned to at least one referenced issue (${issueList}). ` +
+        "Ask a maintainer to assign you, then open a new PR.");
+}
+async function evaluatePullRequest(octokit, owner, repo, authorLogin, body, closingKeywords, requireIssueReference) {
     const issueNumbers = extractIssueNumbers(body, closingKeywords);
-    if (issueNumbers.length === 0 && requireIssueReference) {
-        const message = "Link an issue using a closing keyword like Fixes, Closes, or Resolves.";
-        await closeWithComment(octokit, owner, repo, prNumber, message);
-        return;
-    }
     if (issueNumbers.length === 0) {
-        core.info("No closing issue references found. Skipping enforcement.");
-        return;
+        if (!requireIssueReference) {
+            return { passed: true, reason: null, issueNumbers };
+        }
+        return { passed: false, reason: "missing-issue", issueNumbers };
     }
     const normalizedAuthor = authorLogin.toLowerCase();
     for (const issueNumber of issueNumbers) {
@@ -26633,14 +26768,8 @@ async function run() {
         })
             .then((response) => {
             const assignees = response.data.assignees ?? [];
-            for (const assignee of assignees) {
-                const login = assignee.login;
-                if (!login) {
-                    continue;
-                }
-                if (login.toLowerCase() === normalizedAuthor) {
-                    return true;
-                }
+            if (hasAssignee(assignees, normalizedAuthor)) {
+                return true;
             }
             return false;
         })
@@ -26650,13 +26779,172 @@ async function run() {
         });
         if (isAssigned) {
             core.info(`Author assigned to issue #${issueNumber}.`);
-            return;
+            return { passed: true, reason: null, issueNumbers };
         }
     }
-    const issueList = issueNumbers.map((issueNumber) => `#${issueNumber}`).join(", ");
-    const failureMessage = `You must be assigned to at least one referenced issue (${issueList}). ` +
-        "Ask a maintainer to assign you, then open a new PR.";
-    await closeWithComment(octokit, owner, repo, prNumber, failureMessage);
+    return { passed: false, reason: "not-assigned", issueNumbers };
+}
+async function runPullRequest(octokit, pullRequest, owner, repo, authenticatedLogin, closingKeywords, requireIssueReference, bypassLabel) {
+    const prNumber = pullRequest.number;
+    const authorLogin = pullRequest.user?.login;
+    const labels = Array.isArray(pullRequest.labels)
+        ? pullRequest.labels
+        : [];
+    const currentReason = getEnforcementReason(labels);
+    const body = pullRequest.body ?? "";
+    const state = pullRequest.state;
+    const closedByLogin = getClosedByLogin(pullRequest);
+    const isClosed = state === "closed";
+    const isClosedByBot = !!closedByLogin &&
+        closedByLogin.toLowerCase() === authenticatedLogin.toLowerCase();
+    if (!authorLogin) {
+        core.setFailed("Unable to determine pull request author.");
+        return;
+    }
+    if (hasBypassLabel(labels, bypassLabel)) {
+        core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
+        return;
+    }
+    const result = await evaluatePullRequest(octokit, owner, repo, authorLogin, body, closingKeywords, requireIssueReference);
+    if (isClosed) {
+        if (!currentReason) {
+            return;
+        }
+        if (!isClosedByBot) {
+            return;
+        }
+        if (result.passed) {
+            await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, null);
+            await reopenPullRequest(octokit, owner, repo, prNumber);
+            return;
+        }
+        const nextReason = result.reason;
+        if (!nextReason) {
+            return;
+        }
+        await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, nextReason);
+        if (currentReason === nextReason) {
+            return;
+        }
+        const message = nextReason === "missing-issue"
+            ? getMissingIssueMessage()
+            : getNotAssignedMessage(result.issueNumbers);
+        await addComment(octokit, owner, repo, prNumber, message);
+        return;
+    }
+    if (result.passed) {
+        if (currentReason) {
+            await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, null);
+        }
+        return;
+    }
+    const nextReason = result.reason;
+    if (!nextReason) {
+        return;
+    }
+    await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, nextReason);
+    if (currentReason !== nextReason) {
+        const message = nextReason === "missing-issue"
+            ? getMissingIssueMessage()
+            : getNotAssignedMessage(result.issueNumbers);
+        await addComment(octokit, owner, repo, prNumber, message);
+    }
+    await closePullRequest(octokit, owner, repo, prNumber);
+}
+async function runIssueAssignment(octokit, issue, owner, repo, authenticatedLogin, closingKeywords) {
+    if (issue.pull_request) {
+        return;
+    }
+    const issueNumber = issue.number;
+    const assignees = Array.isArray(issue.assignees)
+        ? issue.assignees
+        : [];
+    const query = `repo:${owner}/${repo} type:pr "#${issueNumber}"`;
+    const results = await octokit.paginate(octokit.rest.search.issuesAndPullRequests, {
+        q: query,
+        per_page: 100,
+    });
+    for (const result of results) {
+        if (!result.pull_request) {
+            continue;
+        }
+        const prNumber = result.number;
+        const pullResponse = await octokit.rest.pulls
+            .get({
+            owner,
+            repo,
+            pull_number: prNumber,
+        })
+            .then((response) => response.data)
+            .catch((error) => {
+            const message = error instanceof Error ? error.message : "Unknown error";
+            core.warning(`Failed to fetch PR #${prNumber}: ${message}.`);
+            return null;
+        });
+        if (!pullResponse) {
+            continue;
+        }
+        if (pullResponse.state !== "closed") {
+            continue;
+        }
+        const labels = Array.isArray(pullResponse.labels)
+            ? pullResponse.labels
+            : [];
+        const reason = getEnforcementReason(labels);
+        if (reason !== "not-assigned") {
+            continue;
+        }
+        const closedByLogin = getClosedByLogin(pullResponse);
+        if (!closedByLogin) {
+            continue;
+        }
+        if (closedByLogin.toLowerCase() !== authenticatedLogin.toLowerCase()) {
+            continue;
+        }
+        const body = pullResponse.body ?? "";
+        const issueNumbers = extractIssueNumbers(body, closingKeywords);
+        if (!issueNumbers.includes(issueNumber)) {
+            continue;
+        }
+        const authorLogin = pullResponse.user?.login;
+        if (!authorLogin) {
+            continue;
+        }
+        if (!hasAssignee(assignees, authorLogin)) {
+            continue;
+        }
+        await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, null);
+        await reopenPullRequest(octokit, owner, repo, prNumber);
+    }
+}
+async function run() {
+    const token = core.getInput("token", { required: true });
+    const requireIssueReference = parseBoolean(core.getInput("require_issue_reference"), true);
+    const closingKeywords = parseKeywords(core.getInput("closing_keywords"));
+    const bypassLabel = core.getInput("bypass_label");
+    const autoCreateBypassLabel = parseBoolean(core.getInput("auto_create_bypass_label"), true);
+    const autoCreateEnforcementLabels = parseBoolean(core.getInput("auto_create_enforcement_labels"), true);
+    const context = github.context;
+    const owner = context.repo.owner;
+    const repo = context.repo.repo;
+    const octokit = github.getOctokit(token);
+    const authenticatedLogin = await getAuthenticatedLogin(octokit);
+    if (context.payload.pull_request) {
+        await ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreateBypassLabel);
+        await ensureEnforcementLabels(octokit, owner, repo, autoCreateEnforcementLabels);
+        await runPullRequest(octokit, context.payload.pull_request, owner, repo, authenticatedLogin, closingKeywords, requireIssueReference, bypassLabel);
+        return;
+    }
+    if (context.payload.issue) {
+        const action = context.payload.action;
+        if (action !== "assigned" && action !== "unassigned") {
+            core.info(`Ignoring issues event action: ${action ?? "unknown"}.`);
+            return;
+        }
+        await runIssueAssignment(octokit, context.payload.issue, owner, repo, authenticatedLogin, closingKeywords);
+        return;
+    }
+    core.setFailed("This action supports pull_request_target and issues events.");
 }
 run().catch((error) => {
     const message = error instanceof Error ? error.message : "Unknown error";
