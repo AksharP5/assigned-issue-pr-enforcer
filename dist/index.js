@@ -26475,6 +26475,10 @@ const enforcementLabelNames = new Set([
     enforcementLabels.missingIssue.toLowerCase(),
     enforcementLabels.notAssigned.toLowerCase(),
 ]);
+const zeroValue = 0;
+const decimalRadix = 10;
+const unprocessableEntityStatus = 422;
+const labelsPageSize = 100;
 function parseBoolean(value, defaultValue) {
     const normalized = value.trim().toLowerCase();
     if (normalized === "true") {
@@ -26490,7 +26494,7 @@ function parseKeywords(value) {
     const keywords = [];
     for (const part of parts) {
         const normalized = part.trim().toLowerCase();
-        if (normalized.length === 0) {
+        if (normalized.length === zeroValue) {
             continue;
         }
         if (keywords.includes(normalized)) {
@@ -26504,10 +26508,10 @@ function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function extractIssueNumbers(body, keywords) {
-    if (body.trim().length === 0) {
+    if (body.trim().length === zeroValue) {
         return [];
     }
-    if (keywords.length === 0) {
+    if (keywords.length === zeroValue) {
         return [];
     }
     const keywordPattern = keywords.map(escapeRegExp).join("|");
@@ -26519,10 +26523,10 @@ function extractIssueNumbers(body, keywords) {
     const issueNumbers = new Set();
     const issueRegex = /(?<![\w/])#(\d+)/g;
     for (const match of matches) {
-        issueRegex.lastIndex = 0;
+        issueRegex.lastIndex = zeroValue;
         let issueMatch = issueRegex.exec(match);
         while (issueMatch) {
-            const issueNumber = Number.parseInt(issueMatch[1], 10);
+            const issueNumber = Number.parseInt(issueMatch[1], decimalRadix);
             if (!Number.isNaN(issueNumber)) {
                 issueNumbers.add(issueNumber);
             }
@@ -26546,6 +26550,9 @@ function getEnforcementReason(labels) {
     }
     return null;
 }
+function isEnforcementLabelName(labelName) {
+    return enforcementLabelNames.has(labelName.toLowerCase());
+}
 function getLabelNames(labels) {
     const names = [];
     const seen = new Set();
@@ -26567,7 +26574,7 @@ function buildUpdatedLabels(labels, reason) {
     const existingLabels = getLabelNames(labels);
     const updatedLabels = [];
     for (const labelName of existingLabels) {
-        if (enforcementLabelNames.has(labelName.toLowerCase())) {
+        if (isEnforcementLabelName(labelName)) {
             continue;
         }
         updatedLabels.push(labelName);
@@ -26603,7 +26610,7 @@ async function updateEnforcementLabels(octokit, owner, repo, prNumber, labels, r
 }
 function hasBypassLabel(labels, bypassLabel) {
     const normalizedBypass = bypassLabel.trim().toLowerCase();
-    if (normalizedBypass.length === 0) {
+    if (normalizedBypass.length === zeroValue) {
         return false;
     }
     for (const label of labels) {
@@ -26641,12 +26648,27 @@ function getClosedByLogin(value) {
     }
     return login;
 }
+const botLoginSuffix = "[bot]";
+function isBotLogin(login) {
+    if (!login) {
+        return false;
+    }
+    return login.toLowerCase().endsWith(botLoginSuffix);
+}
+async function getClosedByLoginFromPullRequest(octokit, owner, repo, prNumber) {
+    const response = await octokit.rest.pulls.get({
+        owner,
+        repo,
+        pull_number: prNumber,
+    });
+    return getClosedByLogin(response.data);
+}
 async function ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreate) {
     const labelName = bypassLabel.trim();
     if (!autoCreate) {
         return;
     }
-    if (labelName.length === 0) {
+    if (labelName.length === zeroValue) {
         return;
     }
     await octokit.rest.issues
@@ -26664,7 +26686,7 @@ async function ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreate) 
         const status = typeof error.status === "number"
             ? error.status
             : undefined;
-        if (status === 422) {
+        if (status === unprocessableEntityStatus) {
             return;
         }
         const message = error instanceof Error ? error.message : "Unknown error";
@@ -26703,7 +26725,7 @@ async function ensureEnforcementLabels(octokit, owner, repo, autoCreate) {
             const status = typeof error.status === "number"
                 ? error.status
                 : undefined;
-            if (status === 422) {
+            if (status === unprocessableEntityStatus) {
                 return;
             }
             const message = error instanceof Error ? error.message : "Unknown error";
@@ -26735,13 +26757,6 @@ async function reopenPullRequest(octokit, owner, repo, prNumber) {
         state: "open",
     });
 }
-async function getAuthenticatedLogin(octokit) {
-    const response = await octokit.rest.users.getAuthenticated();
-    if (!response.data.login) {
-        throw new Error("Unable to determine authenticated user.");
-    }
-    return response.data.login;
-}
 function getMissingIssueMessage() {
     return "Link an issue using a closing keyword like Fixes, Closes, or Resolves.";
 }
@@ -26752,7 +26767,7 @@ function getNotAssignedMessage(issueNumbers) {
 }
 async function evaluatePullRequest(octokit, owner, repo, authorLogin, body, closingKeywords, requireIssueReference) {
     const issueNumbers = extractIssueNumbers(body, closingKeywords);
-    if (issueNumbers.length === 0) {
+    if (issueNumbers.length === zeroValue) {
         if (!requireIssueReference) {
             return { passed: true, reason: null, issueNumbers };
         }
@@ -26784,7 +26799,7 @@ async function evaluatePullRequest(octokit, owner, repo, authorLogin, body, clos
     }
     return { passed: false, reason: "not-assigned", issueNumbers };
 }
-async function runPullRequest(octokit, pullRequest, owner, repo, authenticatedLogin, closingKeywords, requireIssueReference, bypassLabel) {
+async function runPullRequest(octokit, pullRequest, owner, repo, closingKeywords, requireIssueReference, bypassLabel) {
     const prNumber = pullRequest.number;
     const authorLogin = pullRequest.user?.login;
     const labels = Array.isArray(pullRequest.labels)
@@ -26793,10 +26808,8 @@ async function runPullRequest(octokit, pullRequest, owner, repo, authenticatedLo
     const currentReason = getEnforcementReason(labels);
     const body = pullRequest.body ?? "";
     const state = pullRequest.state;
-    const closedByLogin = getClosedByLogin(pullRequest);
+    let closedByLogin = getClosedByLogin(pullRequest);
     const isClosed = state === "closed";
-    const isClosedByBot = !!closedByLogin &&
-        closedByLogin.toLowerCase() === authenticatedLogin.toLowerCase();
     if (!authorLogin) {
         core.setFailed("Unable to determine pull request author.");
         return;
@@ -26810,7 +26823,10 @@ async function runPullRequest(octokit, pullRequest, owner, repo, authenticatedLo
         if (!currentReason) {
             return;
         }
-        if (!isClosedByBot) {
+        if (!closedByLogin) {
+            closedByLogin = await getClosedByLoginFromPullRequest(octokit, owner, repo, prNumber);
+        }
+        if (!isBotLogin(closedByLogin)) {
             return;
         }
         if (result.passed) {
@@ -26851,7 +26867,7 @@ async function runPullRequest(octokit, pullRequest, owner, repo, authenticatedLo
     }
     await closePullRequest(octokit, owner, repo, prNumber);
 }
-async function runIssueAssignment(octokit, issue, owner, repo, authenticatedLogin, closingKeywords) {
+async function runIssueAssignment(octokit, issue, owner, repo, closingKeywords) {
     if (issue.pull_request) {
         return;
     }
@@ -26862,7 +26878,7 @@ async function runIssueAssignment(octokit, issue, owner, repo, authenticatedLogi
     const query = `repo:${owner}/${repo} type:pr "#${issueNumber}"`;
     const results = await octokit.paginate(octokit.rest.search.issuesAndPullRequests, {
         q: query,
-        per_page: 100,
+        per_page: labelsPageSize,
     });
     for (const result of results) {
         if (!result.pull_request) {
@@ -26895,10 +26911,7 @@ async function runIssueAssignment(octokit, issue, owner, repo, authenticatedLogi
             continue;
         }
         const closedByLogin = getClosedByLogin(pullResponse);
-        if (!closedByLogin) {
-            continue;
-        }
-        if (closedByLogin.toLowerCase() !== authenticatedLogin.toLowerCase()) {
+        if (!isBotLogin(closedByLogin)) {
             continue;
         }
         const body = pullResponse.body ?? "";
@@ -26928,11 +26941,10 @@ async function run() {
     const owner = context.repo.owner;
     const repo = context.repo.repo;
     const octokit = github.getOctokit(token);
-    const authenticatedLogin = await getAuthenticatedLogin(octokit);
     if (context.payload.pull_request) {
         await ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreateBypassLabel);
         await ensureEnforcementLabels(octokit, owner, repo, autoCreateEnforcementLabels);
-        await runPullRequest(octokit, context.payload.pull_request, owner, repo, authenticatedLogin, closingKeywords, requireIssueReference, bypassLabel);
+        await runPullRequest(octokit, context.payload.pull_request, owner, repo, closingKeywords, requireIssueReference, bypassLabel);
         return;
     }
     if (context.payload.issue) {
@@ -26941,7 +26953,7 @@ async function run() {
             core.info(`Ignoring issues event action: ${action ?? "unknown"}.`);
             return;
         }
-        await runIssueAssignment(octokit, context.payload.issue, owner, repo, authenticatedLogin, closingKeywords);
+        await runIssueAssignment(octokit, context.payload.issue, owner, repo, closingKeywords);
         return;
     }
     core.setFailed("This action supports pull_request_target and issues events.");
