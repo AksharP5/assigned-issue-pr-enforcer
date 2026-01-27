@@ -27,8 +27,6 @@ jobs:
           bypass_label: "maintainer-override"
 ```
 
-That is the only file consumers need. Tag releases (for example `v1`) so the workflow can reference a stable version.
-
 ## Inputs
 - `token`: GitHub token used for API calls. Required.
 - `require_issue_reference`: Require at least one closing issue reference. Default: `true`
@@ -48,5 +46,6 @@ That is the only file consumers need. Tag releases (for example `v1`) so the wor
 - Run `bun run build` to regenerate `dist/`.
 - Do not edit `dist/` directly.
 
-## This repository
-This repo includes `.github/workflows/assigned-issue-enforcer.yml` that runs the Action locally using `uses: ./`.
+## Maintainers
+- Tag releases (for example `v1`) so users can pin to a stable version.
+- This repo includes `.github/workflows/assigned-issue-enforcer.yml` that runs the Action locally using `uses: ./`.
