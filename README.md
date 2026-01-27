@@ -44,6 +44,7 @@ Assignment changes are handled by the same workflow via the `issues` trigger.
 - Requires the PR author to be assigned to at least one referenced issue.
 - If enforcement fails, the Action comments and closes the PR.
 - If a PR was closed by a bot account and has enforcement labels, it can be reopened once requirements are fixed.
+- If a bypass label is applied to a bot-closed PR, the Action reopens it and clears enforcement labels.
 
 ## Notes
 - `pull_request_target` runs with base-repo permissions. Avoid checking out or executing PR code in this workflow.
