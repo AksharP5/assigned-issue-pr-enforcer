@@ -26511,6 +26511,7 @@ function extractIssueNumbers(body, keywords) {
     const issueNumbers = new Set();
     const issueRegex = /(?<![\w/])#(\d+)/g;
     for (const match of matches) {
+        issueRegex.lastIndex = 0;
         let issueMatch = issueRegex.exec(match);
         while (issueMatch) {
             const issueNumber = Number.parseInt(issueMatch[1], 10);

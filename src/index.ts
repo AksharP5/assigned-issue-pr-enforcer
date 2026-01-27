@@ -68,6 +68,7 @@ function extractIssueNumbers(body: string, keywords: string[]): number[] {
   const issueRegex = /(?<![\w/])#(\d+)/g;
 
   for (const match of matches) {
+    issueRegex.lastIndex = 0;
     let issueMatch: RegExpExecArray | null = issueRegex.exec(match);
 
     while (issueMatch) {
