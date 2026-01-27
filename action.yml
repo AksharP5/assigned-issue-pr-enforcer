@@ -1,0 +1,22 @@
+name: "Assigned Issue PR Enforcer"
+description: "Closes PRs without assigned issue references"
+inputs:
+  token:
+    description: "GitHub token"
+    required: false
+    default: "${{ github.token }}"
+  require_issue_reference:
+    description: "Require at least one closing issue reference"
+    required: false
+    default: "true"
+  closing_keywords:
+    description: "Comma-separated list of closing keywords"
+    required: false
+    default: "close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved"
+  bypass_label:
+    description: "Label that bypasses enforcement"
+    required: false
+    default: ""
+runs:
+  using: "node20"
+  main: "dist/index.js"
