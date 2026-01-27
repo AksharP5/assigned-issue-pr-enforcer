@@ -19,6 +19,10 @@ inputs:
     description: "Label that bypasses enforcement"
     required: false
     default: ""
+  auto_create_bypass_label:
+    description: "Create bypass label if it does not exist"
+    required: false
+    default: "true"
 runs:
   using: "node20"
   main: "dist/index.js"

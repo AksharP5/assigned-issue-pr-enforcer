@@ -26539,6 +26539,36 @@ function hasBypassLabel(labels, bypassLabel) {
     }
     return false;
 }
+async function ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreate) {
+    const labelName = bypassLabel.trim();
+    if (!autoCreate) {
+        return;
+    }
+    if (labelName.length === 0) {
+        return;
+    }
+    await octokit.rest.issues
+        .createLabel({
+        owner,
+        repo,
+        name: labelName,
+        color: "cfd3d7",
+        description: "Bypass assigned issue enforcement",
+    })
+        .then(() => {
+        core.info(`Created bypass label "${labelName}".`);
+    })
+        .catch((error) => {
+        const status = typeof error.status === "number"
+            ? error.status
+            : undefined;
+        if (status === 422) {
+            return;
+        }
+        const message = error instanceof Error ? error.message : "Unknown error";
+        core.warning(`Failed to ensure bypass label "${labelName}": ${message}.`);
+    });
+}
 async function closeWithComment(octokit, owner, repo, prNumber, message) {
     await octokit.rest.issues.createComment({
         owner,
@@ -26558,6 +26588,7 @@ async function run() {
     const requireIssueReference = parseBoolean(core.getInput("require_issue_reference"), true);
     const closingKeywords = parseKeywords(core.getInput("closing_keywords"));
     const bypassLabel = core.getInput("bypass_label");
+    const autoCreateBypassLabel = parseBoolean(core.getInput("auto_create_bypass_label"), true);
     const context = github.context;
     const pullRequest = context.payload.pull_request;
     if (!pullRequest) {
@@ -26571,10 +26602,12 @@ async function run() {
     const labels = Array.isArray(pullRequest.labels)
         ? pullRequest.labels
         : [];
+    const octokit = github.getOctokit(token);
     if (!authorLogin) {
         core.setFailed("Unable to determine pull request author.");
         return;
     }
+    await ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreateBypassLabel);
     if (hasBypassLabel(labels, bypassLabel)) {
         core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
         return;
@@ -26583,7 +26616,6 @@ async function run() {
     const issueNumbers = extractIssueNumbers(body, closingKeywords);
     if (issueNumbers.length === 0 && requireIssueReference) {
         const message = "Link an issue using Fixes #123 / Closes #123 / Resolves #123.";
-        const octokit = github.getOctokit(token);
         await closeWithComment(octokit, owner, repo, prNumber, message);
         return;
     }
@@ -26591,7 +26623,6 @@ async function run() {
         core.info("No closing issue references found. Skipping enforcement.");
         return;
     }
-    const octokit = github.getOctokit(token);
     const normalizedAuthor = authorLogin.toLowerCase();
     for (const issueNumber of issueNumbers) {
         const isAssigned = await octokit.rest.issues
