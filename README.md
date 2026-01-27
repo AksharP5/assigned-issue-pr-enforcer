@@ -31,7 +31,7 @@ jobs:
 - `token`: GitHub token used for API calls. Required.
 - `require_issue_reference`: Require at least one closing issue reference. Default: `true`
 - `closing_keywords`: Comma-separated list of closing keywords. Default: `close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved`
-- `bypass_label`: Label that bypasses enforcement. Default: empty
+- `bypass_label`: Label name that bypasses enforcement. If the PR has this label, the Action exits without commenting or closing. Default: empty
 
 ## Behavior
 - Extracts issue references from the PR body using closing keywords only (same-repo `#123`).
@@ -41,11 +41,11 @@ jobs:
 ## Notes
 - `pull_request` tokens are read-only on forked PRs, so commenting/closing will fail. Use `pull_request_target` if you need enforcement on forks.
 
+## Setup details
+- `github.token` is a built-in GitHub Actions token that is automatically provided to workflows. You do not need to create a secret for it. You simply reference it as shown: `${{ github.token }}`.
+- `bypass_label` is just the label name. If you want to use it, create that label in your repo (for example, `maintainer-override`) and apply it to a PR to bypass enforcement.
+
 ## Development
 - Run `bun install`.
 - Run `bun run build` to regenerate `dist/`.
 - Do not edit `dist/` directly.
-
-## Maintainers
-- Tag releases (for example `v1`) so users can pin to a stable version.
-- This repo includes `.github/workflows/assigned-issue-enforcer.yml` that runs the Action locally using `uses: ./`.
