@@ -8,7 +8,7 @@ Create a workflow in your repo (for example `.github/workflows/assigned-issue-en
 ```yml
 name: Enforce assigned issue on PRs
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened]
 
 permissions:
@@ -40,7 +40,8 @@ jobs:
 - If enforcement fails, the Action comments and closes the PR.
 
 ## Notes
-- `pull_request` tokens are read-only on forked PRs, so commenting/closing will fail. Use `pull_request_target` if you need enforcement on forks.
+- `pull_request_target` runs with base-repo permissions. Avoid checking out or executing PR code in this workflow.
+- If you use `pull_request` instead, tokens are read-only on forked PRs, so commenting/closing will fail.
 
 ## Setup details
 - `github.token` is a built-in GitHub Actions token that is automatically provided to workflows. You do not need to create a secret for it. You simply reference it as shown: `${{ github.token }}`.
