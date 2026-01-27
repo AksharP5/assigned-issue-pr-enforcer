@@ -9,7 +9,9 @@ Create a workflow in your repo (for example `.github/workflows/assigned-issue-en
 name: Enforce assigned issue on PRs
 on:
   pull_request_target:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, synchronize, labeled]
+  issues:
+    types: [assigned, unassigned]
 
 permissions:
   pull-requests: write
@@ -27,29 +29,7 @@ jobs:
           bypass_label: "maintainer-override"
 ```
 ## Assignment-based reopen
-To reopen PRs automatically when an issue assignment changes, add this workflow:
-
-```yml
-name: Recheck PRs on issue assignment
-on:
-  issues:
-    types: [assigned, unassigned]
-
-permissions:
-  pull-requests: write
-  issues: write
-
-jobs:
-  recheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: AksharP5/assigned-issue-pr-enforcer@v1
-        with:
-          token: ${{ github.token }}
-          require_issue_reference: true
-          closing_keywords: "close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved"
-          bypass_label: "maintainer-override"
-```
+Assignment changes are handled by the same workflow via the `issues` trigger.
 
 ## Inputs
 - `token`: GitHub token used for API calls. Required.

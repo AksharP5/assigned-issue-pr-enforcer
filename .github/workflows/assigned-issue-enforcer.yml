@@ -1,7 +1,9 @@
 name: Enforce assigned issue on PRs
 on:
   pull_request_target:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, synchronize, labeled]
+  issues:
+    types: [assigned, unassigned]
 
 permissions:
   pull-requests: write
