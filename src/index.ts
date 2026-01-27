@@ -225,7 +225,7 @@ async function run(): Promise<void> {
 
   if (issueNumbers.length === 0 && requireIssueReference) {
     const message =
-      "Link an issue using Fixes #123 / Closes #123 / Resolves #123.";
+      "Link an issue using a closing keyword like Fixes, Closes, or Resolves.";
     await closeWithComment(octokit, owner, repo, prNumber, message);
     return;
   }
@@ -273,8 +273,9 @@ async function run(): Promise<void> {
     }
   }
 
+  const issueList = issueNumbers.map((issueNumber) => `#${issueNumber}`).join(", ");
   const failureMessage =
-    "You must be assigned to at least one referenced issue. " +
+    `You must be assigned to at least one referenced issue (${issueList}). ` +
     "Ask a maintainer to assign you, then open a new PR.";
 
   await closeWithComment(octokit, owner, repo, prNumber, failureMessage);
