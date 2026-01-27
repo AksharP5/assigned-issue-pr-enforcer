@@ -1,0 +1,21 @@
+name: Enforce assigned issue on PRs
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  enforce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Enforce assigned issue reference
+        uses: ./
+        with:
+          token: ${{ github.token }}
+          require_issue_reference: true
+          closing_keywords: "close,closes,closed,fix,fixes,fixed,resolve,resolves,resolved"
