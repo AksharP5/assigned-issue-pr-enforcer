@@ -19,7 +19,7 @@ jobs:
   enforce:
     runs-on: ubuntu-latest
     steps:
-      - uses: your-org/assigned-issue-pr-enforcer@v1
+      - uses: AksharP5/assigned-issue-pr-enforcer@v1
         with:
           token: ${{ github.token }}
           require_issue_reference: true
