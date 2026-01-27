@@ -1,0 +1,234 @@
+import * as core from "@actions/core";
+import * as github from "@actions/github";
+
+type Label = {
+  name?: string;
+};
+
+function parseBoolean(value: string, defaultValue: boolean): boolean {
+  const normalized = value.trim().toLowerCase();
+
+  if (normalized === "true") {
+    return true;
+  }
+
+  if (normalized === "false") {
+    return false;
+  }
+
+  return defaultValue;
+}
+
+function parseKeywords(value: string): string[] {
+  const parts = value.split(",");
+  const keywords: string[] = [];
+
+  for (const part of parts) {
+    const normalized = part.trim().toLowerCase();
+
+    if (normalized.length === 0) {
+      continue;
+    }
+
+    if (keywords.includes(normalized)) {
+      continue;
+    }
+
+    keywords.push(normalized);
+  }
+
+  return keywords;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function extractIssueNumbers(body: string, keywords: string[]): number[] {
+  if (body.trim().length === 0) {
+    return [];
+  }
+
+  if (keywords.length === 0) {
+    return [];
+  }
+
+  const keywordPattern = keywords.map(escapeRegExp).join("|");
+  const matchRegex = new RegExp(
+    `\\b(?:${keywordPattern})\\b\\s*:?(?:\\s*#\\d+)(?:\\s*(?:,|and)\\s*#\\d+)*`,
+    "gi",
+  );
+  const matches = body.match(matchRegex);
+
+  if (!matches) {
+    return [];
+  }
+
+  const issueNumbers = new Set<number>();
+  const issueRegex = /(?<![\w/])#(\d+)/g;
+
+  for (const match of matches) {
+    let issueMatch: RegExpExecArray | null = issueRegex.exec(match);
+
+    while (issueMatch) {
+      const issueNumber = Number.parseInt(issueMatch[1], 10);
+
+      if (!Number.isNaN(issueNumber)) {
+        issueNumbers.add(issueNumber);
+      }
+
+      issueMatch = issueRegex.exec(match);
+    }
+  }
+
+  return Array.from(issueNumbers);
+}
+
+function hasBypassLabel(labels: Label[], bypassLabel: string): boolean {
+  const normalizedBypass = bypassLabel.trim().toLowerCase();
+
+  if (normalizedBypass.length === 0) {
+    return false;
+  }
+
+  for (const label of labels) {
+    const name = label.name;
+
+    if (!name) {
+      continue;
+    }
+
+    if (name.toLowerCase() === normalizedBypass) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function closeWithComment(
+  octokit: ReturnType<typeof github.getOctokit>,
+  owner: string,
+  repo: string,
+  prNumber: number,
+  message: string,
+): Promise<void> {
+  await octokit.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: prNumber,
+    body: message,
+  });
+  await octokit.rest.pulls.update({
+    owner,
+    repo,
+    pull_number: prNumber,
+    state: "closed",
+  });
+}
+
+async function run(): Promise<void> {
+  const token = core.getInput("token", { required: true });
+  const requireIssueReference = parseBoolean(
+    core.getInput("require_issue_reference"),
+    true,
+  );
+  const closingKeywords = parseKeywords(core.getInput("closing_keywords"));
+  const bypassLabel = core.getInput("bypass_label");
+  const context = github.context;
+  const pullRequest = context.payload.pull_request;
+
+  if (!pullRequest) {
+    core.setFailed("This action only runs on pull_request events.");
+    return;
+  }
+
+  const prNumber = pullRequest.number;
+  const authorLogin = pullRequest.user?.login;
+  const owner = context.repo.owner;
+  const repo = context.repo.repo;
+  const labels = Array.isArray(pullRequest.labels)
+    ? (pullRequest.labels as Label[])
+    : [];
+
+  if (!authorLogin) {
+    core.setFailed("Unable to determine pull request author.");
+    return;
+  }
+
+  if (hasBypassLabel(labels, bypassLabel)) {
+    core.info(`Bypass label "${bypassLabel}" found. Skipping enforcement.`);
+    return;
+  }
+
+  const body = pullRequest.body ?? "";
+  const issueNumbers = extractIssueNumbers(body, closingKeywords);
+
+  if (issueNumbers.length === 0 && requireIssueReference) {
+    const message =
+      "Link an issue using Fixes #123 / Closes #123 / Resolves #123.";
+    const octokit = github.getOctokit(token);
+
+    await closeWithComment(octokit, owner, repo, prNumber, message);
+    return;
+  }
+
+  if (issueNumbers.length === 0) {
+    core.info("No closing issue references found. Skipping enforcement.");
+    return;
+  }
+
+  const octokit = github.getOctokit(token);
+  const normalizedAuthor = authorLogin.toLowerCase();
+
+  for (const issueNumber of issueNumbers) {
+    const isAssigned = await octokit.rest.issues
+      .get({
+        owner,
+        repo,
+        issue_number: issueNumber,
+      })
+      .then((response) => {
+        const assignees = response.data.assignees ?? [];
+
+        for (const assignee of assignees) {
+          const login = assignee.login;
+
+          if (!login) {
+            continue;
+          }
+
+          if (login.toLowerCase() === normalizedAuthor) {
+            return true;
+          }
+        }
+
+        return false;
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error ? error.message : "Unknown error";
+        core.warning(
+          `Failed to fetch issue #${issueNumber}: ${message}. Skipping.`,
+        );
+        return false;
+      });
+
+    if (isAssigned) {
+      core.info(`Author assigned to issue #${issueNumber}.`);
+      return;
+    }
+  }
+
+  const issueList = issueNumbers.map((issueNumber) => `#${issueNumber}`).join(", ");
+  const failureMessage =
+    `You must be assigned to at least one referenced issue (${issueList}). ` +
+    "Ask a maintainer to assign you, then open a new PR.";
+
+  await closeWithComment(octokit, owner, repo, prNumber, failureMessage);
+}
+
+run().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : "Unknown error";
+  core.setFailed(message);
+});
