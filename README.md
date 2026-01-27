@@ -43,7 +43,7 @@ Assignment changes are handled by the same workflow via the `issues` trigger.
 - Extracts issue references from the PR body using closing keywords only (same-repo `#123`).
 - Requires the PR author to be assigned to at least one referenced issue.
 - If enforcement fails, the Action comments and closes the PR.
-- If a PR was closed by the Action, it can be reopened once the requirements are fixed.
+- If a PR was closed by a bot account and has enforcement labels, it can be reopened once requirements are fixed.
 
 ## Notes
 - `pull_request_target` runs with base-repo permissions. Avoid checking out or executing PR code in this workflow.
@@ -52,7 +52,7 @@ Assignment changes are handled by the same workflow via the `issues` trigger.
 ## Setup details
 - `github.token` is a built-in GitHub Actions token that is automatically provided to workflows. You do not need to create a secret for it. You simply reference it as shown: `${{ github.token }}`.
 - `bypass_label` is just the label name. If set, the Action will create the label when `auto_create_bypass_label` is `true`, then maintainers can apply it to bypass enforcement.
-- The Action uses enforcement labels (`enforced:missing-issue` and `enforced:not-assigned`) to track PRs it closed and will only reopen PRs it closed itself.
+- The Action uses enforcement labels (`enforced:missing-issue` and `enforced:not-assigned`) and the PR `closed_by` bot account to decide whether it can reopen.
 
 ## Development
 - Run `bun install`.
