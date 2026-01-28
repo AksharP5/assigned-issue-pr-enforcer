@@ -53,7 +53,7 @@ Assignment changes are handled by the same workflow via the `issues` trigger.
 ## Setup details
 - `github.token` is a built-in GitHub Actions token that is automatically provided to workflows. You do not need to create a secret for it. You simply reference it as shown: `${{ github.token }}`.
 - `bypass_label` is just the label name. If set, the Action will create the label when `auto_create_bypass_label` is `true`, then maintainers can apply it to bypass enforcement.
-- The Action uses enforcement labels (`enforced:missing-issue` and `enforced:not-assigned`) and the PR `closed_by` bot account to decide whether it can reopen.
+- The Action uses enforcement labels (`enforced:missing-issue` and `enforced:not-assigned`) and the PR `closed_by`, to see if it was closed by a bot, to decide whether it can reopen. It will not override user closed PRs.
 
 ## Development
 - Run `bun install`.
