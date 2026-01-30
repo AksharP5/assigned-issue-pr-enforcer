@@ -26944,6 +26944,76 @@ async function runIssueAssignment(octokit, issue, owner, repo, closingKeywords) 
         await reopenPullRequest(octokit, owner, repo, prNumber);
     }
 }
+async function runIssueUnassignment(octokit, issue, owner, repo, closingKeywords, requireIssueReference, bypassLabel) {
+    if (issue.pull_request) {
+        return;
+    }
+    const issueNumber = issue.number;
+    const query = `repo:${owner}/${repo} type:pr "#${issueNumber}"`;
+    const results = await octokit.paginate(octokit.rest.search.issuesAndPullRequests, {
+        q: query,
+        per_page: labelsPageSize,
+    });
+    for (const result of results) {
+        if (!result.pull_request) {
+            continue;
+        }
+        const prNumber = result.number;
+        const pullResponse = await octokit.rest.pulls
+            .get({
+            owner,
+            repo,
+            pull_number: prNumber,
+        })
+            .then((response) => response.data)
+            .catch((error) => {
+            const message = error instanceof Error ? error.message : "Unknown error";
+            core.warning(`Failed to fetch PR #${prNumber}: ${message}.`);
+            return null;
+        });
+        if (!pullResponse) {
+            continue;
+        }
+        if (pullResponse.state !== "open") {
+            continue;
+        }
+        const labels = Array.isArray(pullResponse.labels)
+            ? pullResponse.labels
+            : [];
+        const currentReason = getEnforcementReason(labels);
+        if (hasBypassLabel(labels, bypassLabel)) {
+            continue;
+        }
+        const body = pullResponse.body ?? "";
+        const issueNumbers = extractIssueNumbers(body, closingKeywords);
+        if (!issueNumbers.includes(issueNumber)) {
+            continue;
+        }
+        const authorLogin = pullResponse.user?.login;
+        if (!authorLogin) {
+            continue;
+        }
+        const evaluation = await evaluatePullRequest(octokit, owner, repo, authorLogin, body, closingKeywords, requireIssueReference);
+        if (evaluation.passed) {
+            if (currentReason) {
+                await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, null);
+            }
+            continue;
+        }
+        const nextReason = evaluation.reason;
+        if (!nextReason) {
+            continue;
+        }
+        await updateEnforcementLabels(octokit, owner, repo, prNumber, labels, nextReason);
+        if (currentReason !== nextReason) {
+            const message = nextReason === "missing-issue"
+                ? getMissingIssueMessage()
+                : getNotAssignedMessage(evaluation.issueNumbers);
+            await addComment(octokit, owner, repo, prNumber, message);
+        }
+        await closePullRequest(octokit, owner, repo, prNumber);
+    }
+}
 async function run() {
     const token = core.getInput("token", { required: true });
     const requireIssueReference = parseBoolean(core.getInput("require_issue_reference"), true);
@@ -26965,6 +27035,12 @@ async function run() {
         const action = context.payload.action;
         if (action !== "assigned" && action !== "unassigned") {
             core.info(`Ignoring issues event action: ${action ?? "unknown"}.`);
+            return;
+        }
+        if (action === "unassigned") {
+            await ensureBypassLabel(octokit, owner, repo, bypassLabel, autoCreateBypassLabel);
+            await ensureEnforcementLabels(octokit, owner, repo, autoCreateEnforcementLabels);
+            await runIssueUnassignment(octokit, context.payload.issue, owner, repo, closingKeywords, requireIssueReference, bypassLabel);
             return;
         }
         await runIssueAssignment(octokit, context.payload.issue, owner, repo, closingKeywords);
